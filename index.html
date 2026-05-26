@@ -1,0 +1,713 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Video to GIF</title>
+<script src="ffmpeg/ffmpeg.js" defer></script>
+<script src="ffmpeg/index.js" defer></script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+    background: #0a0a0a;
+    color: #e0e0e0;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 32px 16px;
+  }
+
+  h1 { font-size: 28px; font-weight: 600; margin-bottom: 8px; color: #fff; }
+  .subtitle { color: #888; font-size: 14px; margin-bottom: 32px; }
+
+  .upload-label {
+    display: block;
+    width: 100%;
+    max-width: 800px;
+    border: 2px dashed #333;
+    border-radius: 16px;
+    padding: 64px 32px;
+    text-align: center;
+    cursor: pointer;
+    transition: border-color 0.2s, background 0.2s;
+    margin-bottom: 24px;
+  }
+  .upload-label:hover, .upload-label.dragover {
+    border-color: #646cff;
+    background: rgba(100, 108, 255, 0.05);
+  }
+  .upload-label p { font-size: 16px; color: #888; pointer-events: none; }
+  .upload-label .browse { color: #646cff; text-decoration: underline; }
+  .upload-label input { display: none; }
+
+  .editor {
+    display: none;
+    width: 100%;
+    max-width: 800px;
+    flex-direction: column;
+    gap: 20px;
+  }
+  .editor.visible { display: flex; }
+
+  .video-container {
+    position: relative;
+    background: #111;
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  video { width: 100%; display: block; border-radius: 12px; }
+
+  .timeline-section {
+    background: #141414;
+    border-radius: 12px;
+    padding: 20px 24px;
+  }
+
+  .timeline-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 16px;
+  }
+
+  .time-display { display: flex; gap: 16px; font-size: 13px; }
+  .time-display span { color: #888; }
+  .time-display .value { color: #fff; font-variant-numeric: tabular-nums; font-weight: 500; }
+
+  .duration-badge {
+    background: #1e1e2e;
+    color: #646cff;
+    font-size: 12px;
+    padding: 4px 10px;
+    border-radius: 6px;
+    font-weight: 500;
+  }
+
+  .timeline-wrapper {
+    position: relative;
+    height: 48px;
+    margin-bottom: 8px;
+  }
+
+  .timeline-track {
+    position: absolute;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background: #1a1a1a;
+    border-radius: 8px;
+    overflow: hidden;
+  }
+
+  .timeline-thumbnails {
+    position: absolute;
+    top: 0; left: 0; right: 0; bottom: 0;
+    display: flex;
+    opacity: 0.4;
+  }
+  .timeline-thumbnails canvas { height: 100%; flex: 1; object-fit: cover; }
+
+  .timeline-selection {
+    position: absolute;
+    top: 0; bottom: 0;
+    background: rgba(100, 108, 255, 0.15);
+    pointer-events: none;
+    z-index: 2;
+  }
+
+  .timeline-handle {
+    position: absolute;
+    top: -4px;
+    bottom: -4px;
+    width: 20px;
+    cursor: ew-resize;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    touch-action: none;
+  }
+  .timeline-handle::before {
+    content: '';
+    width: 4px;
+    height: 100%;
+    background: #646cff;
+    border-radius: 2px;
+  }
+  .timeline-handle::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 10px;
+    height: 20px;
+    background: #646cff;
+    border-radius: 3px;
+  }
+  .timeline-handle:hover::after, .timeline-handle.active::after {
+    background: #838aff;
+    box-shadow: 0 0 8px rgba(100, 108, 255, 0.5);
+  }
+
+  .timeline-playhead {
+    position: absolute;
+    top: 0; bottom: 0;
+    width: 2px;
+    background: #fff;
+    pointer-events: none;
+    z-index: 5;
+  }
+
+  .timeline-clickzone {
+    position: absolute;
+    top: 0; left: 0; right: 0; bottom: 0;
+    z-index: 1;
+    cursor: pointer;
+  }
+
+  .controls {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+
+  .btn {
+    padding: 10px 20px;
+    border: none;
+    border-radius: 8px;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.15s;
+    font-family: inherit;
+    white-space: nowrap;
+  }
+  .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  .btn-secondary { background: #1e1e2e; color: #e0e0e0; }
+  .btn-secondary:hover:not(:disabled) { background: #2a2a3e; }
+  .btn-primary { background: #646cff; color: #fff; }
+  .btn-primary:hover:not(:disabled) { background: #535bf2; }
+  .btn-outline { background: transparent; color: #888; border: 1px solid #333; }
+  .btn-outline:hover:not(:disabled) { background: #1a1a1a; color: #e0e0e0; }
+
+  .settings {
+    display: flex;
+    gap: 16px;
+    flex-wrap: wrap;
+    align-items: center;
+    flex: 1;
+  }
+
+  .setting-group { display: flex; align-items: center; gap: 8px; }
+  .setting-group label { font-size: 13px; color: #888; }
+  .setting-group select, .setting-group input {
+    background: #1a1a1a;
+    border: 1px solid #333;
+    color: #e0e0e0;
+    padding: 6px 10px;
+    border-radius: 6px;
+    font-size: 13px;
+    font-family: inherit;
+  }
+  .setting-group input[type="number"] { width: 64px; }
+
+  .progress-container {
+    display: none;
+    background: #141414;
+    border-radius: 12px;
+    padding: 20px 24px;
+  }
+  .progress-container.visible { display: block; }
+
+  .progress-bar-track {
+    height: 6px;
+    background: #1a1a1a;
+    border-radius: 3px;
+    overflow: hidden;
+    margin-top: 12px;
+  }
+  .progress-bar-fill {
+    height: 100%;
+    background: #646cff;
+    border-radius: 3px;
+    transition: width 0.3s;
+    width: 0%;
+  }
+  .progress-text { font-size: 13px; color: #888; }
+
+  .gallery {
+    display: none;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .gallery.visible { display: flex; }
+  .gallery-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .gallery-header h2 { font-size: 18px; font-weight: 600; color: #fff; }
+  .gallery-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    gap: 16px;
+  }
+  .gallery-item {
+    background: #141414;
+    border-radius: 12px;
+    overflow: hidden;
+    border: 1px solid #222;
+  }
+  .gallery-item img {
+    width: 100%;
+    display: block;
+    background: #0a0a0a;
+  }
+  .gallery-item-info {
+    padding: 12px 16px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .gallery-item-meta {
+    font-size: 12px;
+    color: #888;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .gallery-item-meta .clip-name { color: #ccc; font-weight: 500; }
+
+  .new-file-btn {
+    position: fixed;
+    top: 20px;
+    right: 20px;
+    background: #1e1e2e;
+    color: #e0e0e0;
+    border: 1px solid #333;
+    padding: 8px 16px;
+    border-radius: 8px;
+    font-size: 13px;
+    cursor: pointer;
+    display: none;
+    font-family: inherit;
+  }
+  .new-file-btn.visible { display: block; }
+  .new-file-btn:hover { background: #2a2a3e; }
+</style>
+</head>
+<body>
+
+<h1>Video &rarr; GIF</h1>
+<p class="subtitle">Upload a video, select ranges, batch convert to high-quality GIFs</p>
+
+<label class="upload-label" id="uploadZone">
+  <p>Drop a video here or <span class="browse">browse</span></p>
+  <input type="file" id="fileInput" accept="video/*">
+</label>
+
+<button class="new-file-btn" id="newFileBtn">New video</button>
+
+<div class="editor" id="editor">
+  <div class="video-container">
+    <video id="video" preload="auto" controls></video>
+  </div>
+
+  <div class="timeline-section">
+    <div class="timeline-header">
+      <div class="time-display">
+        <span>In: <span class="value" id="startTimeDisplay">0:00.0</span></span>
+        <span>Out: <span class="value" id="endTimeDisplay">0:00.0</span></span>
+      </div>
+      <div class="duration-badge" id="clipDuration">0.0s</div>
+    </div>
+    <div class="timeline-wrapper" id="timelineWrapper">
+      <div class="timeline-track">
+        <div class="timeline-thumbnails" id="thumbnails"></div>
+      </div>
+      <div class="timeline-clickzone" id="timelineClick"></div>
+      <div class="timeline-selection" id="selection"></div>
+      <div class="timeline-handle" id="handleStart"></div>
+      <div class="timeline-handle" id="handleEnd"></div>
+      <div class="timeline-playhead" id="playhead"></div>
+    </div>
+    <div class="controls">
+      <button class="btn btn-secondary" id="playBtn">&#9654; Play clip</button>
+      <div class="settings">
+        <div class="setting-group">
+          <label>FPS</label>
+          <select id="fpsSelect">
+            <option value="10">10</option>
+            <option value="15" selected>15</option>
+            <option value="20">20</option>
+            <option value="24">24</option>
+            <option value="30">30</option>
+          </select>
+        </div>
+        <div class="setting-group">
+          <label>Width</label>
+          <input type="number" id="widthInput" value="640" min="100" max="1920" step="10">
+        </div>
+        <div class="setting-group">
+          <label>Colors</label>
+          <select id="colorsSelect">
+            <option value="128">128</option>
+            <option value="256" selected>256</option>
+          </select>
+        </div>
+      </div>
+      <button class="btn btn-primary" id="convertBtn">Convert to GIF</button>
+    </div>
+  </div>
+
+  <div class="progress-container" id="progress">
+    <div class="progress-text" id="progressText">Loading FFmpeg...</div>
+    <div class="progress-bar-track">
+      <div class="progress-bar-fill" id="progressBar"></div>
+    </div>
+  </div>
+
+  <div class="gallery" id="gallery">
+    <div class="gallery-header">
+      <h2>Exported GIFs</h2>
+      <button class="btn btn-outline" id="downloadAllBtn">Download all</button>
+    </div>
+    <div class="gallery-grid" id="galleryGrid"></div>
+  </div>
+</div>
+
+<script>
+let ffmpeg = null;
+let videoFile = null;
+let startTime = 0;
+let endTime = 0;
+let duration = 0;
+let dragging = null;
+let clipCounter = 0;
+const gifs = [];
+
+const video = document.getElementById('video');
+const uploadZone = document.getElementById('uploadZone');
+const fileInput = document.getElementById('fileInput');
+const editorEl = document.getElementById('editor');
+const timelineWrapper = document.getElementById('timelineWrapper');
+const timelineClick = document.getElementById('timelineClick');
+const selectionEl = document.getElementById('selection');
+const handleStart = document.getElementById('handleStart');
+const handleEnd = document.getElementById('handleEnd');
+const playhead = document.getElementById('playhead');
+const playBtn = document.getElementById('playBtn');
+const convertBtn = document.getElementById('convertBtn');
+const newFileBtn = document.getElementById('newFileBtn');
+const downloadAllBtn = document.getElementById('downloadAllBtn');
+
+// --- Upload ---
+uploadZone.addEventListener('dragover', e => { e.preventDefault(); uploadZone.classList.add('dragover'); });
+uploadZone.addEventListener('dragleave', () => uploadZone.classList.remove('dragover'));
+uploadZone.addEventListener('drop', e => {
+  e.preventDefault();
+  uploadZone.classList.remove('dragover');
+  if (e.dataTransfer.files.length) {
+    fileInput.files = e.dataTransfer.files;
+    loadVideo(e.dataTransfer.files[0]);
+  }
+});
+fileInput.addEventListener('change', e => {
+  if (e.target.files.length) loadVideo(e.target.files[0]);
+});
+
+newFileBtn.addEventListener('click', resetAll);
+
+function loadVideo(file) {
+  videoFile = file;
+  video.src = URL.createObjectURL(file);
+  video.onloadedmetadata = () => {
+    duration = video.duration;
+    startTime = 0;
+    endTime = Math.min(duration, 10);
+    uploadZone.style.display = 'none';
+    editorEl.classList.add('visible');
+    newFileBtn.classList.add('visible');
+    clipCounter = 0;
+    gifs.length = 0;
+    document.getElementById('galleryGrid').innerHTML = '';
+    document.getElementById('gallery').classList.remove('visible');
+    updateUI();
+    generateThumbnails();
+  };
+}
+
+function generateThumbnails() {
+  const container = document.getElementById('thumbnails');
+  container.innerHTML = '';
+  const count = 16;
+  const thumbVideo = document.createElement('video');
+  thumbVideo.src = video.src;
+  thumbVideo.muted = true;
+  thumbVideo.preload = 'auto';
+  thumbVideo.onloadeddata = () => {
+    (function captureFrame(i) {
+      if (i >= count) return;
+      thumbVideo.currentTime = (i / count) * duration;
+      thumbVideo.onseeked = () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 120;
+        canvas.height = 68;
+        canvas.getContext('2d').drawImage(thumbVideo, 0, 0, 120, 68);
+        container.appendChild(canvas);
+        captureFrame(i + 1);
+      };
+    })(0);
+  };
+}
+
+// --- Timeline UI ---
+function updateUI() {
+  const startPct = (startTime / duration) * 100;
+  const endPct = (endTime / duration) * 100;
+
+  selectionEl.style.left = startPct + '%';
+  selectionEl.style.width = (endPct - startPct) + '%';
+
+  handleStart.style.left = `calc(${startPct}% - 10px)`;
+  handleEnd.style.left = `calc(${endPct}% - 10px)`;
+
+  document.getElementById('startTimeDisplay').textContent = formatTime(startTime);
+  document.getElementById('endTimeDisplay').textContent = formatTime(endTime);
+  document.getElementById('clipDuration').textContent = (endTime - startTime).toFixed(1) + 's';
+}
+
+function formatTime(t) {
+  const m = Math.floor(t / 60);
+  const s = t % 60;
+  return `${m}:${s < 10 ? '0' : ''}${s.toFixed(1)}`;
+}
+
+function getTimeFromX(clientX) {
+  const rect = timelineWrapper.getBoundingClientRect();
+  return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)) * duration;
+}
+
+// --- Draggable handles ---
+function startDrag(which, e) {
+  e.preventDefault();
+  e.stopPropagation();
+  dragging = which;
+  document.querySelector(`#handle${which === 'start' ? 'Start' : 'End'}`).classList.add('active');
+}
+
+handleStart.addEventListener('mousedown', e => startDrag('start', e));
+handleEnd.addEventListener('mousedown', e => startDrag('end', e));
+handleStart.addEventListener('touchstart', e => startDrag('start', e), { passive: false });
+handleEnd.addEventListener('touchstart', e => startDrag('end', e), { passive: false });
+
+timelineClick.addEventListener('mousedown', e => {
+  const t = getTimeFromX(e.clientX);
+  const distStart = Math.abs(t - startTime);
+  const distEnd = Math.abs(t - endTime);
+  dragging = distStart < distEnd ? 'start' : 'end';
+  if (dragging === 'start') { startTime = Math.min(t, endTime - 0.1); }
+  else { endTime = Math.max(t, startTime + 0.1); }
+  video.currentTime = dragging === 'start' ? startTime : endTime;
+  updateUI();
+});
+
+function onDragMove(clientX) {
+  if (!dragging) return;
+  const t = getTimeFromX(clientX);
+  if (dragging === 'start') {
+    startTime = Math.max(0, Math.min(t, endTime - 0.1));
+    video.currentTime = startTime;
+  } else {
+    endTime = Math.min(duration, Math.max(t, startTime + 0.1));
+    video.currentTime = endTime;
+  }
+  updateUI();
+}
+
+document.addEventListener('mousemove', e => onDragMove(e.clientX));
+document.addEventListener('touchmove', e => { if (dragging) { e.preventDefault(); onDragMove(e.touches[0].clientX); } }, { passive: false });
+
+function endDrag() {
+  if (dragging) {
+    handleStart.classList.remove('active');
+    handleEnd.classList.remove('active');
+    dragging = null;
+  }
+}
+document.addEventListener('mouseup', endDrag);
+document.addEventListener('touchend', endDrag);
+
+// --- Playback ---
+video.addEventListener('timeupdate', () => {
+  if (!dragging) {
+    playhead.style.left = ((video.currentTime / duration) * 100) + '%';
+  }
+  if (!video.paused && video.currentTime >= endTime) {
+    video.pause();
+    playBtn.innerHTML = '&#9654; Play clip';
+  }
+});
+
+playBtn.addEventListener('click', () => {
+  if (video.paused) {
+    video.currentTime = startTime;
+    video.play();
+    playBtn.innerHTML = '&#9646;&#9646; Pause';
+  } else {
+    video.pause();
+    playBtn.innerHTML = '&#9654; Play clip';
+  }
+});
+
+// --- FFmpeg ---
+async function loadFFmpeg() {
+  if (ffmpeg) return;
+  if (typeof FFmpegWASM === 'undefined' || typeof FFmpegUtil === 'undefined') {
+    throw new Error('FFmpeg libraries not loaded yet. Check your internet connection and reload.');
+  }
+  const { FFmpeg } = FFmpegWASM;
+  const { toBlobURL } = FFmpegUtil;
+  ffmpeg = new FFmpeg();
+  ffmpeg.on('progress', ({ progress }) => {
+    const pct = Math.round(Math.max(0, Math.min(100, progress * 100)));
+    document.getElementById('progressBar').style.width = pct + '%';
+    document.getElementById('progressText').textContent = `Converting... ${pct}%`;
+  });
+  ffmpeg.on('log', ({ message }) => console.log('[ffmpeg]', message));
+  document.getElementById('progressText').textContent = 'Loading FFmpeg (first load downloads ~31MB)...';
+  const cdnBase = 'https://unpkg.com/@ffmpeg/core@0.12.6/dist/umd';
+  await ffmpeg.load({
+    coreURL: await toBlobURL(`${cdnBase}/ffmpeg-core.js`, 'text/javascript'),
+    wasmURL: await toBlobURL(`${cdnBase}/ffmpeg-core.wasm`, 'application/wasm'),
+  });
+}
+
+convertBtn.addEventListener('click', async () => {
+  const progressEl = document.getElementById('progress');
+  convertBtn.disabled = true;
+  progressEl.classList.add('visible');
+
+  try {
+    await loadFFmpeg();
+
+    const fps = document.getElementById('fpsSelect').value;
+    const width = document.getElementById('widthInput').value;
+    const colors = document.getElementById('colorsSelect').value;
+    const clipDuration = endTime - startTime;
+
+    document.getElementById('progressText').textContent = 'Writing video...';
+    document.getElementById('progressBar').style.width = '10%';
+    await ffmpeg.writeFile('input.vid', await FFmpegUtil.fetchFile(videoFile));
+
+    document.getElementById('progressText').textContent = 'Generating palette...';
+    document.getElementById('progressBar').style.width = '25%';
+    await ffmpeg.exec([
+      '-ss', String(startTime),
+      '-t', String(clipDuration),
+      '-i', 'input.vid',
+      '-vf', `fps=${fps},scale=${width}:-1:flags=lanczos,palettegen=max_colors=${colors}:stats_mode=diff`,
+      '-y', 'palette.png'
+    ]);
+
+    document.getElementById('progressText').textContent = 'Creating GIF...';
+    document.getElementById('progressBar').style.width = '50%';
+    await ffmpeg.exec([
+      '-ss', String(startTime),
+      '-t', String(clipDuration),
+      '-i', 'input.vid',
+      '-i', 'palette.png',
+      '-lavfi', `fps=${fps},scale=${width}:-1:flags=lanczos [x]; [x][1:v] paletteuse=dither=floyd_steinberg`,
+      '-y', 'output.gif'
+    ]);
+
+    document.getElementById('progressBar').style.width = '100%';
+    document.getElementById('progressText').textContent = 'Done!';
+
+    const data = await ffmpeg.readFile('output.gif');
+    const blob = new Blob([data.buffer], { type: 'image/gif' });
+    clipCounter++;
+    const clipName = `Clip ${clipCounter}`;
+    const sizeMB = (blob.size / (1024 * 1024)).toFixed(2);
+    const meta = `${width}px | ${fps} FPS | ${clipDuration.toFixed(1)}s | ${sizeMB} MB`;
+
+    gifs.push({ blob, clipName, meta });
+    addToGallery(blob, clipName, meta, gifs.length - 1);
+
+    await ffmpeg.deleteFile('input.vid');
+    await ffmpeg.deleteFile('palette.png');
+    await ffmpeg.deleteFile('output.gif');
+
+    setTimeout(() => {
+      progressEl.classList.remove('visible');
+      document.getElementById('progressBar').style.width = '0%';
+    }, 1000);
+
+  } catch (err) {
+    console.error(err);
+    document.getElementById('progressText').textContent = 'Error: ' + err.message;
+  }
+
+  convertBtn.disabled = false;
+});
+
+function addToGallery(blob, clipName, meta, index) {
+  const gallery = document.getElementById('gallery');
+  const grid = document.getElementById('galleryGrid');
+  gallery.classList.add('visible');
+
+  const url = URL.createObjectURL(blob);
+  const item = document.createElement('div');
+  item.className = 'gallery-item';
+  item.innerHTML = `
+    <img src="${url}" alt="${clipName}">
+    <div class="gallery-item-info">
+      <div class="gallery-item-meta">
+        <span class="clip-name">${clipName}</span>
+        <span>${meta}</span>
+      </div>
+      <button class="btn btn-secondary" style="padding:6px 14px;font-size:13px" data-index="${index}">Download</button>
+    </div>
+  `;
+  item.querySelector('button').addEventListener('click', () => downloadGif(index));
+  grid.insertBefore(item, grid.firstChild);
+}
+
+function downloadGif(index) {
+  const gif = gifs[index];
+  if (!gif) return;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(gif.blob);
+  const baseName = videoFile.name.replace(/\.[^.]+$/, '');
+  a.download = `${baseName}_clip${index + 1}.gif`;
+  a.click();
+}
+
+downloadAllBtn.addEventListener('click', () => {
+  gifs.forEach((_, i) => downloadGif(i));
+});
+
+function resetAll() {
+  video.pause();
+  video.removeAttribute('src');
+  video.load();
+  videoFile = null;
+  startTime = 0;
+  endTime = 0;
+  duration = 0;
+  clipCounter = 0;
+  gifs.length = 0;
+  uploadZone.style.display = '';
+  editorEl.classList.remove('visible');
+  document.getElementById('progress').classList.remove('visible');
+  document.getElementById('gallery').classList.remove('visible');
+  document.getElementById('galleryGrid').innerHTML = '';
+  newFileBtn.classList.remove('visible');
+  document.getElementById('thumbnails').innerHTML = '';
+  fileInput.value = '';
+}
+</script>
+</body>
+</html>
